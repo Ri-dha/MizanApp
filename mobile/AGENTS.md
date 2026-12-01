@@ -102,7 +102,7 @@ Before using or modifying a package listed below, read its relevant skill for pa
 
 | Package | Skill | Read |
 | --- | --- | --- |
-| expo-sqlite | expo-sqlite | [.agents/skills/expo-sqlite/SKILL.md](.agents/skills/expo-sqlite/SKILL.md), [.claude/skills/expo-sqlite/SKILL.md](.claude/skills/expo-sqlite/SKILL.md) |
+| expo-sqlite | expo-sqlite | [.agents/skills/expo-sqlite/SKILL.md](.agents/skills/expo-sqlite/SKILL.md), [.claude/skills/expo-sqlite/SKILL.md](.claude/skills/expo-sqlite/SKILL.md), [.grok/skills/expo-sqlite/SKILL.md](.grok/skills/expo-sqlite/SKILL.md) |
 
 Run `npx @expo/agent-cli skills:sync` after changing dependencies to refresh this index. Run `npx @expo/agent-cli skills:list` to see available package skills.
 <!-- END EXPO PACKAGE SKILLS -->
