@@ -3,9 +3,9 @@ name: Clients
 on:
   push:
     branches: [main, develop]
-    paths: ["web/**", "mobile/**", "packages/core/**", "shared/**", "docs/manual/**", "infra/caddy/**", ".github/workflows/web.yml"]
+    paths: ["web/**", "mobile/**", "packages/core/**", "shared/**", "docs/manual/**", "infra/caddy/**", ".github/workflows/clients.yml"]
   pull_request:
-    paths: ["web/**", "mobile/**", "packages/core/**", "shared/**", "docs/manual/**", "infra/caddy/**", ".github/workflows/web.yml"]
+    paths: ["web/**", "mobile/**", "packages/core/**", "shared/**", "docs/manual/**", "infra/caddy/**", ".github/workflows/clients.yml"]
 
 jobs:
   web:
@@ -18,6 +18,8 @@ jobs:
           node-version: "24"
           cache: npm
           cache-dependency-path: web/package-lock.json
+      - run: npm ci
+        working-directory: packages/core
       - run: npm ci
         working-directory: web
       - run: npm audit --audit-level=high
@@ -56,6 +58,8 @@ jobs:
           node-version: "24"
           cache: npm
           cache-dependency-path: mobile/package-lock.json
+      - run: npm ci
+        working-directory: packages/core
       - run: npm ci
         working-directory: mobile
       - run: npx tsc --noEmit
