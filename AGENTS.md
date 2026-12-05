@@ -33,7 +33,7 @@ cd web && npm audit --audit-level=high       # CI runs this too
 ```
 
 CI (`.github/workflows/clients.yml`) runs these when `web/`, `packages/core/`, `shared/`,
-`docs/manual/` or `infra/caddy/` change. The server and its checks are in `Ri-dha/mizan` (`../MizanApi`, ADR split-1);
+`docs/manual/` or `infra/caddy/` change. The server and its checks are in `Ri-dha/mizan` (`../../BackEnd/mizan`, ADR split-1);
 an API change lands there first and stays backward compatible until the clients follow.
 
 ## Code rules (summary; the full local guide is `CLAUDE.md`, which is gitignored)
@@ -52,10 +52,10 @@ an API change lands there first and stays backward compatible until the clients 
 - The server must never receive a plain amount, name or note (ADR e2e-1, e2e-2). A new synced
   table is a `SyncTable` bean listing its field names. Its rows live in `vault_record`, so it
   needs no Flyway table. Every field
-  except `visibility` and `deletedAt` is sealed by `web/src/vault/records.ts`. Never add a server
-  feature that reads record values; do it on the device (`web/src/sync/duties.ts`).
-- Web writes to syncable tables only through `web/src/db/write.ts`.
-- Every user-facing string in both `web/src/i18n/en.json` and `ar.json`. Manual pages exist in
+  except `visibility` and `deletedAt` is sealed by `packages/core/src/vault/records.ts`. Never add a server
+  feature that reads record values; do it on the device (`packages/core/src/sync/duties.ts`).
+- Both apps write to syncable tables only through `packages/core/src/db/write.ts`.
+- Every user-facing string in both `packages/core/src/i18n/en.json` and `ar.json`. Manual pages exist in
   both `docs/manual/en` and `docs/manual/ar` (the build fails otherwise).
 
 ## Never commit
@@ -67,6 +67,7 @@ an API change lands there first and stays backward compatible until the clients 
 
 ## Local environment facts
 
-- This repository is `myWallet/MizanApp`; the server is the sibling `myWallet/MizanApi` (split from
-  `myWallet/Mizan` on 2026-11-18, ADR split-1).
+- This repository is `Documents/Wallet/FrontEnd/MizanApp`; the server is in
+  `Documents/Wallet/BackEnd/mizan` (split from one `Mizan` repository on 2026-11-18, ADR split-1;
+  moved from `myWallet/` on 2026-12-01).
 - Dev test accounts live only in the local database; their credentials are not recorded here.

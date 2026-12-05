@@ -21,7 +21,7 @@ web/  React 19 PWA (offline-first)  ──HTTPS──▶  Caddy  ──▶  api/
                                                           ├──▶ SeaweedFS (S3) receipts, backups
                                                           └──▶ price feeds, Web Push services
 shared/test-vectors/  JSON cases every client's domain maths must pass
-infra/  caddy, backup (pg_dump → SeaweedFS), observability (Elastic, Logstash, Kibana)
+infra/  caddy, backup (pg_dump → SeaweedFS), observability (Elasticsearch, Filebeat, Kibana)
 docs/manual/  one Markdown source → in-app /help and static /docs
 ```
 
@@ -32,7 +32,7 @@ docs/manual/  one Markdown source → in-app /help and static /docs
   auth key is sent, and the server hashes it with Argon2id.
 - Each user has a user key (wrapped by the password key and by a one-time recovery code) and an
   ECDH P-256 pair. Each household has a household key and a report key, versioned and granted by
-  wrapping them to members' public keys (`/api/v1/keys`, `web/src/vault/keyring.ts`). Members hold
+  wrapping them to members' public keys (`/api/v1/keys`, `packages/core/src/vault/keyring.ts`). Members hold
   both, viewers the household key, advisors only the report key, dependents neither.
 - When someone's access to a shared key ends (removal, leaving, a role that may not hold it,
   lapsed advisor access, account deletion), the next sync of a remaining key holder's device
@@ -42,16 +42,15 @@ docs/manual/  one Markdown source → in-app /help and static /docs
   any other version (`KEY_ROTATED`). Old records keep their version; newcomers get every version.
 - Every synced field except `visibility` and `deletedAt` is sealed on the device as
   `e1.<h|u|r>.<version>.<base64url>` (AES-GCM, padded to 32 bytes, AAD = table, record id, field;
-  `web/src/vault/records.ts`). The server stores records in `vault_record` and rejects plain
+  `packages/core/src/vault/records.ts`). The server stores records in `vault_record` and rejects plain
   values (`VaultFields`).
-- What the server used to compute now happens on members' devices (`web/src/sync/duties.ts`,
-  `web/src/db/householdFigure.ts`): month close and snapshots, the household figure (each member
+- What the server used to compute now happens on members' devices (`packages/core/src/sync/duties.ts`,
+  `packages/core/src/db/householdFigure.ts`): month close and snapshots, the household figure (each member
   publishes a sealed `member_contribution` of their private holdings), the advisor's
   `annual_report` (report key), the default plan, and the reminder schedule. For reminders the
   server is told only a kind and a time, and sends generic text.
-- Rows from before encryption stay in their old plain tables and are pulled with
-  `encrypted: false`. Each device re-sends its rows sealed, then `/vault/migration/complete`
-  deletes the plain copies.
+- Every record lives in `vault_record`. The plain tables from before encryption are gone
+  (ADR sync-5); `/vault/status` and `/vault/migration/complete` remain and report no plain rows.
 - Someone without their recovery code can start over (ADR e2e-3, `/keys/me/reset`): new keys,
   and the server removes what only the old keys could open (their private records; a household's
   shared records too when they were its last key holder). Their other devices notice the new
@@ -63,15 +62,19 @@ docs/manual/  one Markdown source → in-app /help and static /docs
 
 - Every record has a client-generated UUID and lives first in the device's IndexedDB.
 - A write stamps each changed field with a hybrid logical clock (`<ms>:<counter>:<node>`) and adds
-  an outbox op (`web/src/db/write.ts`). The engine (`web/src/sync/engine.ts`) pushes the outbox,
+  an outbox op (`packages/core/src/db/write.ts`). The engine (`packages/core/src/sync/engine.ts`) pushes the outbox,
   pulls the server's change log after a cursor, and merges per field: the newer stamp wins, the
-  loser is recorded as a conflict and shown on the Sync screen.
+  loser is recorded as a conflict and shown on the Sync screen. A field arriving with the clock
+  already stored is a retry and changes nothing (ADR sync-2); a nightly job keeps only the newest
+  `sync_log` entry per record and a month of push receipts. Synced records are not audited one by one.
 - The server (`api/.../sync`) applies pushes idempotently by op id, merges sealed fields by their
   clocks, writes `sync_log` through a trigger on `vault_record`, and refuses any change to a
-  stored append-only record (net worth snapshots). Records waiting for a key the device has not
-  been granted yet are held in `sealedInbox` until it is.
+  stored append-only record (net worth snapshots). An op refused on its own merits (an unknown
+  field, a plain value, another table's id) is returned in `rejected` while the rest of its batch
+  is applied; the device drops it from the outbox and lists it on the Sync screen (ADR sync-3).
+  Records waiting for a key the device has not been granted yet are held in `sealedInbox` until it is.
 - Money is BIGINT minor units plus a currency. Exchange rates are micros **per minor unit** of the
-  source currency (ADR rates-1); `rateToMicros`/`microsToRate` in `web/src/db/income.ts` are the
+  source currency (ADR rates-1); `rateToMicros`/`microsToRate` in `packages/core/src/db/income.ts` are the
   only conversion between what people type and what is stored.
 
 ## Tenancy and privacy (ADR tenancy-1, households-1)
@@ -85,7 +88,7 @@ docs/manual/  one Markdown source → in-app /help and static /docs
   `app.reports = on` (`REPORTS_VIEW`) lets advisors read the shared `annual_report` rows only.
 - A user can belong to several households; the current membership decides the JWT's household and
   permissions. Roles map to permissions on `HouseholdRole`; code checks permissions only.
-- Auth: Argon2id over the device-derived auth key (never the password), 15-minute JWT access tokens, rotating refresh tokens in an httpOnly
+- Auth: accounts are email addresses only, codes sent over SMTP after commit (ADR auth-email-1). Argon2id over the device-derived auth key (never the password), 15-minute JWT access tokens, rotating refresh tokens in an httpOnly
   cookie (or request body for non-browser clients), replay of a rotated token revokes all sessions.
 
 ## Operators (ADR admin-1)
@@ -110,7 +113,7 @@ docs/manual/  one Markdown source → in-app /help and static /docs
 ## Domain maths
 
 Pure code with no framework in `packages/core/src/domain`; the server no longer calculates (ADR e2e-1). Each
-module has a vector file in `shared/test-vectors/` that every client (web now, Flutter later) must
+module has a vector file in `shared/test-vectors/` that every client (the web and the Expo phone app) must
 pass: money split (largest remainder), month window, planned
 income, month figures (fixed buckets, carry-over, transfers), debt payoff, debt strategy,
 goal projection, metal valuation (BigInt, four half-up rounding points, buy-back spread),
@@ -119,15 +122,21 @@ property tests prove aggregates reconcile.
 
 ## Market data (ADR prices-1)
 
+- Quotes, history and changes are the same for everyone and asked for on every sync, so they are
+  cached in memory (`MarketCache`, cleared after each stored price, 60 s expiry) outside the
+  transaction, and their GETs carry an ETag so an unchanged answer is a 304.
+
 - Instruments: `XAU`, `XAG` (USD/oz), `USDIQD_OFFICIAL`, `USDIQD_PARALLEL`, `XAU_LOCAL`,
   `XAG_LOCAL` (dealer ask, IQD per gram of pure metal), `XAU_LOCAL_BID`, `XAG_LOCAL_BID`.
 - Feeds are `PriceFeed` beans tried in `@Order`. IQWealth (iraqsm.com) answers both dollar rates
   first when `MIZAN_IQWEALTH_API_KEY` is set. Its free quota is 100 requests a day for everyone,
-  so `IqWealthPoller` calls it on a Baghdad-time schedule (about 45 a day, never past a 40-request
+  so `IqWealthPoller` calls it on a Baghdad-time schedule (59 a day for the dollar and 4 for
+  gold through one `IqWealthClient`, never past a 30-request
   reserve, paused until midnight on a 429, off on 401/403), and the feed answers lookups from the
   last poll. The web shows "Data: IQWealth" wherever its rate appears (`SourceCredit`), as the free
   licence requires; a public deployment needs their Business plan. Then Baghdad Bullion House (default local source, also
-  stores the dealer catalogue), configurable JSON dealer feed, metals.dev and GoldAPI when keyed,
+  stores the dealer catalogue), configurable JSON dealer feed, IQWealth gold (moved first for
+  gold when the operator setting `MARKET_GOLD_PRIMARY` is `iraqsm.com`, the default; ADR prices-3), metals.dev and GoldAPI when keyed,
   gold-api.com and open.er-api.com keyless, a stub in dev and test. A feed with a blank key or URL
   declines.
 - Prices are fetched only on request: `POST /api/v1/market/refresh` (30 s cooldown), which the app
@@ -139,6 +148,9 @@ property tests prove aggregates reconcile.
   refreshes all feeds every 30 minutes in Baghdad hours. `/market/history` rolls up by day, week
   (from Saturday) or month and `/market/changes` pages the ticks; both are open to every signed-in
   role. The web Prices screen (`features/prices`) charts them, cached on the device.
+- World currencies (ADR rates-2): `WorldRatePoller` stores Frankfurter's daily rates per US dollar in
+  `world_rate` every six hours; `/market/world-rates` serves the latest and a currency's history.
+  Clients convert through the dollar and price the dinar with the household's own rate.
 - Valuation resolves: user override, else local quote (bid when valuing at buy-back) when the
   household's price source is LOCAL, else spot × the chosen dollar rate × purity × premium.
 
@@ -148,7 +160,8 @@ property tests prove aggregates reconcile.
 `goal`, `asset`, `metal`, `market`, `networth` (sync tables for snapshots, month closes,
 contributions and annual reports), `vault` (key directory, grants, migration), `notification`
 (Web Push with VAPID, dispatch of device-uploaded schedules, public metal-move alerts), `platform`
-(run-time settings, announcements), `admin` (the operator API), `common`
+(run-time settings, announcements), `admin` (the operator API), `helpdesk` (problem reports with
+images, readable by operators, ADR support-1), `common`
 (security, tenancy, audit, errors, storage, web filters). Modules do not import each other's
 entities or repositories.
 
@@ -202,24 +215,37 @@ the device unless Settings says otherwise; `public/theme-boot.js` sets it before
 
 The API logs one Logstash-shaped JSON object per line (`logback-spring.xml`: readable console plus
 JSON file in dev, JSON stdout in prod, plain in test) with `correlationId`, `traceId`, `spanId`,
-`userId`, `httpMethod`, `httpPath`, and one access line per request. Logstash ships API lines to
-`mizan-logs-*` and other containers to `containers-logs-*`; Micrometer pushes metrics to
-`mizan-metrics-*`; Kibana has a prebuilt "Mizan overview" dashboard. Every index is deleted
+`userId`, `httpMethod`, `httpPath`, and an access line per request: INFO for errors, client
+errors and requests over 1 s, DEBUG otherwise (ADR obs-3). Filebeat ships API lines to
+`mizan-logs-*` and other containers to `containers-logs-*` (ADR obs-4); Kibana, started only on its own profile, has a prebuilt "Mizan overview" dashboard. Every index is deleted
 after a set age through lifecycle policies (ADR obs-2: logs 14 days, container logs and metrics
 7), and Docker caps each container's output at 30 MB.
+
+## Monitoring (ADR obs-5)
+
+VictoriaMetrics reads `/actuator/prometheus` (Micrometer: HTTP, JVM, Hikari, cache, IQWealth quota),
+postgres-exporter, SeaweedFS's metrics port, node-exporter (host disk and memory) and cAdvisor
+(containers) every 30 s and keeps 30 days. vmalert evaluates `infra/monitoring/vmalert/rules.yml`
+(targets down, 5xx rate, slow requests, heap, connection pool, Postgres, disk, host memory, IQWealth
+key or pause) and Alertmanager sends them to Telegram when configured. Grafana shows the metrics,
+the Elasticsearch logs and the alerts; Uptime Kuma checks the site and API are up, certificates
+are valid and the nightly backup reported in. Elasticsearch keeps only logs.
 
 ## Deployment
 
 One host with Docker Compose profiles: default (`postgres`, `seaweedfs`), `full` (plus the API),
 `prod` (plus Caddy with automatic TLS, nightly `pg_dump` to SeaweedFS, observability),
-`observability`, `containers` (Metricbeat). Flyway migrates on API start. Operations are in
-`docs/RUNBOOK.md` in MizanApi.
+`observability`, `kibana`. Flyway migrates on API start. Operations are in
+`docs/RUNBOOK.md` in the server repository.
 
 - Object storage is SeaweedFS (ADR storage-1), one `weed server -s3` container, reached only
   through the S3 API, so any S3 store can replace it. Receipt photos are shrunk to grey 1200 px
   before encryption and live under `receipts/<household>/<id>`; `ReceiptPhotoExpiry` deletes
   them 30 days after upload and devices drop their copies on the same rule (ADR storage-2). The
   app says so where a photo is added. Device backups keep `<household>/<id>`.
+  Links are signed for `MIZAN_STORAGE_PUBLIC_ENDPOINT` (ADR storage-4), normally the site itself,
+  which Caddy forwards to storage under `/mizan-attachments/*`; the API keeps the internal address
+  for its own calls, and storage listens on 127.0.0.1 only.
 - Scheduled jobs run through `common/jobs/JobLock` (ADR csp-and-job-lock-1): a row per job in
   `scheduled_job_lock`, taken by an upsert that succeeds only when the previous lease has passed,
   judged by the database clock. A job holds it at least a few minutes, so an instance whose
